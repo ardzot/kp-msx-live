@@ -68,7 +68,7 @@ class KinoPub:
         return [Category(i) for i in result['items']]
 
     async def get_genres(self, category=None):
-        result = await self.api('/genres', params={'type': category})
+        result = await self.api('/genres', params={'type': category} if category else {})
         if result is None:
             return None
         return [Genre(i) for i in result['items']]

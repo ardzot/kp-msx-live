@@ -281,7 +281,7 @@ def home_page(sections, first_items=None):
 
 
 def content(entries, category, page, extra=None, decompress=None, device_settings: 'DeviceSettings' = None,
-            flag=None, filters=None, show_filter_header=False):
+            flag=None, filters=None, show_filter_header=False, filter_context=None):
     resp = {
         "type": "list",
         "template": {
@@ -305,6 +305,7 @@ def content(entries, category, page, extra=None, decompress=None, device_setting
         resp['header'] = {'items': header_items}
 
     if page == 1 and show_filter_header and filters is not None:
+        context = filter_context if filter_context is not None else ({'category': category} if category else {})
         header_items = resp.setdefault('header', {'items': []})['items']
         gt = filters.get('genre_title') or 'все'
         yv = filters.get('year') or 'все'
@@ -312,15 +313,15 @@ def content(entries, category, page, extra=None, decompress=None, device_setting
         rv_label = f'{rv:g}+' if rv is not None else 'все'
         header_items += [
             {'type': 'button', 'layout': '0,1,3,1', 'label': f'Жанр: {gt}',
-             'action': msx.format_action('/msx/catalog_filter/genres', params={'type': category}, module='panel')},
+             'action': format_action('/msx/catalog_filter/genres', params=dict(context), module='panel')},
             {'type': 'button', 'layout': '3,1,3,1', 'label': f'Год: {yv}',
-             'action': msx.format_action('/msx/catalog_filter/years', params={'type': category}, module='panel')},
+             'action': format_action('/msx/catalog_filter/years', params=dict(context), module='panel')},
             {'type': 'button', 'layout': '6,1,3,1', 'label': f'Рейтинг: {rv_label}',
-             'action': msx.format_action('/msx/catalog_filter/ratings', params={'type': category}, module='panel')},
+             'action': format_action('/msx/catalog_filter/ratings', params=dict(context), module='panel')},
         ]
         if filters.get('genre') or filters.get('year') or filters.get('rating'):
             header_items.append({'type': 'button', 'layout': '9,1,3,1', 'label': 'Сбросить',
-                                 'action': msx.format_action('/msx/catalog_filter/reset', params={'type': category}, module='execute')})
+                                 'action': format_action('/msx/catalog_filter/reset', params=dict(context), module='execute')})
     for entry in entries:
         resp['items'].append(entry.to_msx(device_settings=device_settings))
 

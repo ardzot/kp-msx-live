@@ -3,4 +3,5 @@ uvicorn~=0.29.0
 fastapi~=0.110.2
 aiohttp~=3.9.5
 aiohttp[speedups]
+aiofiles>=24.1,<26
 brotli-asgi~=1.6.0

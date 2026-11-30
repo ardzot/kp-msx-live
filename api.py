@@ -340,17 +340,49 @@ async def check_registration(request: Request):
     return msx.restart()
 
 
+def catalog_context(query, filter_request=False):
+    category = query.get('category') or (query.get('type') if filter_request else None)
+    context = {
+        'category': category,
+        'base_genre': query.get('base_genre' if filter_request else 'genre'),
+        'extra': query.get('extra'),
+        'sort': query.get('sort'),
+    }
+    return {key: value for key, value in context.items() if value not in (None, '', 'None')}
+
+
+def catalog_filter_key(context):
+    key = context.get('category') or 'all'
+    for name in ('base_genre', 'sort'):
+        if context.get(name):
+            key += f'_{name}_{context[name]}'
+    return key
+
+
+def catalog_filter_replace(context):
+    params = {('genre' if key == 'base_genre' else key): value for key, value in context.items()}
+    # A new paging URL prevents the interaction plugin from restoring the previous filter result.
+    params.update({'page': '{PAGE}', '_filters': secrets.token_hex(8)})
+    action = msx.format_action('/msx/category', params=params, interaction='/paging.html')
+    flag = f'cat_{catalog_filter_key(context)}'
+    return JSONResponse({'response': {'status': 200, 'data': {'action': f'replace:content:{flag}:{action}'}}})
+
+
 @app.get(ENDPOINT + '/category')
 async def category(request: Request):
     device = request.state.device
-    page = safe_int(request.query_params.get('page'))
-    cat = request.query_params.get('category')
-    extra = request.query_params.get('extra')
-    genre_q = request.query_params.get('genre')
-    sort = request.query_params.get('sort')
+    page = max(1, safe_int(request.query_params.get('page')))
+    context = catalog_context(request.query_params)
+    cat = context.get('category')
+    extra = context.get('extra')
+    genre_q = context.get('base_genre')
+    sort = context.get('sort')
     cf_all = device.settings.catalog_filters or {}
-    cf = (cf_all.get(cat) or {}) if cat else {}
-    genre = genre_q or cf.get('genre')
+    key = catalog_filter_key(context)
+    cf = cf_all.get(key) or {}
+    genre = cf.get('genre')
+    if genre_q:
+        genre = f'{genre_q}+{genre}' if genre and str(genre) != genre_q else genre_q
     year = cf.get('year')
     rating = cf.get('rating')
 
@@ -364,20 +396,19 @@ async def category(request: Request):
         if len(entries) >= 5:
             cache_set(ckey, entries)
 
-    filters = dict(cf) if (cat in msx.TYPE_CATEGORIES and page <= 1) else None
     return msx.content(entries, cat, page, extra=(extra or genre), device_settings=device.settings,
-                       flag=f'cat_{cat}' if cat in msx.TYPE_CATEGORIES else None, filters=filters, show_filter_header=True)
+                       flag=f'cat_{key}', filters=dict(cf) if page == 1 else None,
+                       show_filter_header=True, filter_context=context)
 
 
 @app.api_route(ENDPOINT + '/catalog_filter/set', methods=['GET', 'POST'])
 async def catalog_filter_set(request: Request):
     qp = request.query_params
     device = request.state.device
-    cat = qp.get('type')
-    if not cat:
-        return msx.empty_response()
+    context = catalog_context(qp, filter_request=True)
+    key = catalog_filter_key(context)
     cf_all = device.settings.catalog_filters or {}
-    cf = cf_all.get(cat) or {}
+    cf = cf_all.get(key) or {}
     if qp.get('genre') is not None:
         gv = qp.get('genre')
         if gv and re.match(r'^\d+$', gv):
@@ -398,56 +429,55 @@ async def catalog_filter_set(request: Request):
             cf['rating'] = float(rv)
         else:
             cf.pop('rating', None)
-    cf_all[cat] = cf
+    cf_all[key] = cf
     device.settings.catalog_filters = cf_all
     device.update_settings()
-    replace_url = msx.format_action('/msx/category', params={'category': cat, 'page': 1})
-    return JSONResponse({'response': {'status': 200, 'data': {'action': f'replace:content:cat_{cat}:{replace_url}'}}})
+    return catalog_filter_replace(context)
 
 
 @app.api_route(ENDPOINT + '/catalog_filter/reset', methods=['GET', 'POST'])
 async def catalog_filter_reset(request: Request):
     device = request.state.device
-    cat = request.query_params.get('type')
+    context = catalog_context(request.query_params, filter_request=True)
     cf_all = device.settings.catalog_filters or {}
-    cf_all[cat] = {}
+    cf_all[catalog_filter_key(context)] = {}
     device.settings.catalog_filters = cf_all
     device.update_settings()
-    replace_url = msx.format_action('/msx/category', params={'category': cat, 'page': 1})
-    return JSONResponse({'response': {'status': 200, 'data': {'action': f'replace:content:cat_{cat}:{replace_url}'}}})
+    return catalog_filter_replace(context)
 
 
 @app.get(ENDPOINT + '/catalog_filter/genres')
 async def catalog_filter_genres(request: Request):
-    cat = request.query_params.get('type') or 'movie'
-    genres = await request.state.device.kp.get_genres(category=cat)
-    items = []
+    context = catalog_context(request.query_params, filter_request=True)
+    genres = await request.state.device.kp.get_genres(category=context.get('category'))
+    items = [{'type': 'button', 'label': 'Все жанры',
+              'action': msx.format_action('/msx/catalog_filter/set', params={**context, 'genre': ''}, module='execute')}]
     if isinstance(genres, list):
         for g in genres:
             items.append({'type': 'button', 'label': g.title,
-                          'action': msx.format_action('/msx/catalog_filter/set', params={'type': cat, 'genre': g.id, 'genre_title': g.title}, module='execute')})
+                          'action': msx.format_action('/msx/catalog_filter/set', params={**context, 'genre': g.id, 'genre_title': g.title}, module='execute')})
     return {'type': 'list', 'headline': 'Жанр', 'template': {'enumerate': False, 'type': 'button', 'layout': '0,0,4,1', 'stampColor': 'msx-glass'}, 'items': items}
 
 
 @app.get(ENDPOINT + '/catalog_filter/years')
 async def catalog_filter_years(request: Request):
-    cat = request.query_params.get('type') or 'movie'
+    context = catalog_context(request.query_params, filter_request=True)
     ranges = [('2024–2026', '2024-2026'), ('2021–2023', '2021-2023'), ('2018–2020', '2018-2020'),
               ('2015–2017', '2015-2017'), ('2012–2014', '2012-2014'), ('2009–2011', '2009-2011'),
               ('2004–2008', '2004-2008')]
     items = [{'type': 'button', 'label': 'Без года',
-              'action': msx.format_action('/msx/catalog_filter/set', params={'type': cat, 'year': ''}, module='execute')}]
+              'action': msx.format_action('/msx/catalog_filter/set', params={**context, 'year': ''}, module='execute')}]
     for label, value in ranges:
         items.append({'type': 'button', 'label': label,
-                      'action': msx.format_action('/msx/catalog_filter/set', params={'type': cat, 'year': value}, module='execute')})
+                      'action': msx.format_action('/msx/catalog_filter/set', params={**context, 'year': value}, module='execute')})
     return {'type': 'list', 'headline': 'Год', 'template': {'enumerate': False, 'type': 'button', 'layout': '0,0,4,1', 'stampColor': 'msx-glass'}, 'items': items}
 
 
 @app.get(ENDPOINT + '/catalog_filter/ratings')
 async def catalog_filter_ratings(request: Request):
-    cat = request.query_params.get('type') or 'movie'
+    context = catalog_context(request.query_params, filter_request=True)
     items = [{'type': 'button', 'label': f'{r}+',
-              'action': msx.format_action('/msx/catalog_filter/set', params={'type': cat, 'rating': r}, module='execute')}
+              'action': msx.format_action('/msx/catalog_filter/set', params={**context, 'rating': r}, module='execute')}
              for r in (9, 8, 7, 6, 5)]
     return {'type': 'list', 'headline': 'Рейтинг', 'template': {'enumerate': False, 'type': 'button', 'layout': '0,0,4,1', 'stampColor': 'msx-glass'}, 'items': items}
 
