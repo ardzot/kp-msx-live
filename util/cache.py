@@ -1,11 +1,15 @@
 """Video cache: transparent HLS segment caching + manual offline downloads."""
 import os
 import time
-import aiohttp
-import aiofiles
 import hashlib
+import asyncio
 from pathlib import Path
 from urllib.parse import urlparse
+
+import aiohttp
+import aiofiles
+
+# Avoid circular import: import db_sqlite directly
 from util import db_sqlite
 
 CACHE_DIR = Path('/opt/kp-msx/video_cache')
