@@ -289,19 +289,21 @@ class Content:
 
     def to_msx_content(self, device_settings: 'DeviceSettings' = None,):
 
-        # kino.watch-style continue point: next episode after the last watched one
+        # Select the first unwatched episode after the latest watched one.
         continue_episode = None
         if self.seasons:
-            episodes = [(s, e) for s in self.seasons for e in s.episodes]
-            last_watched = None
-            for s, e in episodes:
-                if e.watched:
-                    last_watched = (s, e)
-            if last_watched is not None:
-                for s, e in episodes:
-                    if (s.n, e.n) > (last_watched[0].n, last_watched[1].n) and not e.watched:
-                        continue_episode = (s, e)
-                        break
+            episodes = sorted(((s, e) for s in self.seasons for e in s.episodes),
+                              key=lambda pair: (pair[0].n, pair[1].n))
+            watched = [(s, e) for s, e in episodes if e.watched]
+            last_watched = watched[-1] if watched else None
+            if last_watched is None:
+                continue_episode = next(((s, e) for s, e in episodes if not e.watched), None)
+            else:
+                continue_episode = next(((s, e) for s, e in episodes
+                                         if (s.n, e.n) > (last_watched[0].n, last_watched[1].n)
+                                         and not e.watched), None)
+            if continue_episode is None and episodes:
+                continue_episode = episodes[-1]
 
         # action pad: two columns of 4-wide buttons under the plot
         def action_button(label, action, col, row, focus=False, props=None, player_label=None):
@@ -324,39 +326,45 @@ class Content:
         buttons = []
 
         if self.seasons:
+            season_number = continue_episode[0].n if continue_episode else self.seasons[0].n
+            def series_button(label, action, col, row, width=4, focus=False, props=None, player_label=None):
+                button = action_button(label, action, col, row, focus=focus,
+                                       props=props, player_label=player_label)
+                button['layout'] = f'{4 + col * 2},{row},{width},1'
+                return button
+
             if continue_episode is not None:
                 s, e = continue_episode
-                buttons.append(action_button(
-                    f'{green_play} Продолжить · С{s.n}Э{e.n}',
+                buttons.append(series_button(
+                    f'{green_play} Следующая · С{s.n}Э{e.n}',
                     e.msx_action(device_settings=device_settings), 0, 3, focus=True,
                     props=e.msx_properties(device_settings=device_settings),
                     player_label=e.player_title()))
-                first_ep = self.seasons[0].episodes[0] if self.seasons[0].episodes else None
-                if first_ep is not None:
-                    buttons.append(action_button(
-                        '{ico:msx-white:replay} Сначала',
-                        first_ep.msx_action(device_settings=device_settings), 1, 3,
-                        props=first_ep.msx_properties(device_settings=device_settings),
-                        player_label=first_ep.player_title()))
             else:
-                buttons.append(action_button(
+                buttons.append(series_button(
                     f'{green_play} Смотреть',
                     self.msx_action(device_settings=device_settings), 0, 3, focus=True,
-                    props=play_props, player_label=self.title))
-                buttons.append(action_button(
-                    'Серии', msx.format_action('/msx/seasons', params={'content_id': self.id}, module='panel'), 1, 3))
+                    player_label=self.title))
+            buttons.append(series_button(
+                'Сезоны',
+                msx.format_action('/msx/seasons', params={'content_id': self.id}, module='panel'),
+                2, 3, width=2))
+            buttons.append(series_button(
+                'Выбрать серию',
+                msx.format_action('/msx/episodes',
+                                  params={'content_id': self.id, 'season': season_number}, module='panel'),
+                3, 3, width=2))
             sub = self.to_subscription_button(in_content=True)
-            buttons.append(action_button(sub['label'], sub['action'], 0, 4))
-            if self.trailer:
-                tr = self.to_trailer_button(in_content=True, device_settings=device_settings)
-                buttons.append(action_button(tr['label'], tr['action'], 1, 4))
-            # Manual cache button for serials
+            buttons.append(series_button(sub['label'], sub['action'], 0, 4))
+            bm = self.to_bookmark_button(in_content=True)
+            buttons.append(series_button('{ico:msx-white:bookmark} Закладка', bm['action'], 2, 4))
             if continue_episode:
                 s, e = continue_episode
                 cb = self.to_cache_button(season=s.n, episode=e.n)
-                buttons.append(action_button(cb['label'], cb['action'], 1, 5))
-            bm = self.to_bookmark_button(in_content=True)
-            buttons.append(action_button('{ico:msx-white:bookmark} Закладка', bm['action'], 0, 5))
+                buttons.append(series_button(cb['label'], cb['action'], 0, 5))
+            if self.trailer:
+                tr = self.to_trailer_button(in_content=True, device_settings=device_settings)
+                buttons.append(series_button(tr['label'], tr['action'], 2, 5))
         else:
             buttons.append(action_button(
                 f'{green_play} Смотреть',
@@ -397,7 +405,7 @@ class Content:
                     },
                     {
                         "type": "space",
-                        "layout": "4,0,8,5",
+                        "layout": "4,0,8,3",
                         "text": self.plot,
                     }
                 ] + buttons
