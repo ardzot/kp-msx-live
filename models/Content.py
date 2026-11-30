@@ -369,6 +369,9 @@ class Content:
             if self.trailer:
                 tr = self.to_trailer_button(in_content=True, device_settings=device_settings)
                 buttons.append(action_button(tr['label'], tr['action'], 1, 4))
+            # Manual cache button for movies
+            cb = self.to_cache_button()
+            buttons.append(action_button(cb['label'], cb['action'], 0, 5))
 
         stamp = ''
         if self.rating:
