@@ -140,6 +140,17 @@ class Content:
     WATCH_BUTTON_ID = "watch_button"
     TRAILER_BUTTON_ID = "trailer_button"
     WATCHED_BUTTON_ID = "watched_button"
+    CACHE_BUTTON_ID = "cache_button"
+
+    def to_cache_button(self, season=None, episode=None):
+        """Button for manual offline caching."""
+        return {
+            "id": self.CACHE_BUTTON_ID,
+            "label": "{ico:msx-white:download} Сохранить",
+            "action": msx.format_action('/msx/cache/download', 
+                                        params={'content_id': self.id, 'season': season, 'episode': episode}, 
+                                        module='execute')
+        }
 
     def to_watched_button(self):
         label = '{ico:msx-green:check} Просмотрено' if self.watched else 'Не просмотрено'
@@ -339,6 +350,11 @@ class Content:
             if self.trailer:
                 tr = self.to_trailer_button(in_content=True, device_settings=device_settings)
                 buttons.append(action_button(tr['label'], tr['action'], 1, 4))
+            # Manual cache button for serials
+            if continue_episode:
+                s, e = continue_episode
+                cb = self.to_cache_button(season=s.n, episode=e.n)
+                buttons.append(action_button(cb['label'], cb['action'], 1, 5))
             bm = self.to_bookmark_button(in_content=True)
             buttons.append(action_button('{ico:msx-white:bookmark} Закладка', bm['action'], 0, 5))
         else:

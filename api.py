@@ -18,7 +18,7 @@ from models.Category import Category
 from models.Content import Content
 from models.Device import Device
 from models.KinoPub import KinoPub
-from util import db, msx, proxy
+from util import db, msx, proxy, cache
 
 app = FastAPI()
 app.add_middleware(
@@ -70,6 +70,12 @@ def safe_int(value, default=1):
         return int(value)
     except (TypeError, ValueError):
         return default
+
+
+@app.on_event("startup")
+async def startup_event():
+    cache.init_cache()
+    print(f'[cache] initialized: {cache.get_cache_stats()}')
 
 
 @app.middleware('http')
@@ -659,15 +665,46 @@ async def play(request: Request):
     qp = request.query_params
     season = qp.get('season')
     episode = qp.get('episode')
+    content_id = qp.get('content_id')
     try:
         await request.state.device.kp.highlight(
-            qp.get('content_id'),
+            content_id,
             int(season) if season is not None else None,
             int(episode) if episode is not None else None,
             0
         )
     except Exception as ex:
         print('[play] highlight failed:', ex)
+    
+    # Auto-cache: register current video + next episode (for serials)
+    try:
+        result = await request.state.device.kp.get_single_content(content_id)
+        if result:
+            if season is not None and episode is not None:
+                # Serial: cache current + next episode
+                s_num = int(season)
+                e_num = int(episode)
+                for s in result.seasons:
+                    if s.n == s_num:
+                        for e in s.episodes:
+                            if e.n == e_num:
+                                url, _ = e.pick_video(request.state.device.settings)
+                                if url:
+                                    cache.register_cache_entry(int(content_id), url, 'auto', s_num, e_num)
+                            # Next episode
+                            if e.n == e_num + 1:
+                                url, _ = e.pick_video(request.state.device.settings)
+                                if url:
+                                    cache.register_cache_entry(int(content_id), url, 'auto', s_num, e_num + 1)
+                        break
+            elif result.videos:
+                # Movie: cache entire video
+                url, _ = result.videos[0].pick_video(request.state.device.settings)
+                if url:
+                    cache.register_cache_entry(int(content_id), url, 'auto')
+    except Exception as ex:
+        print('[play] auto-cache registration failed:', ex)
+    
     return msx.empty_response()
 
 
@@ -689,6 +726,47 @@ async def position(request: Request):
     except Exception as ex:
         print('[position] bad report:', ex)
     return msx.empty_response()
+
+
+@app.post(ENDPOINT + '/cache/download')
+async def cache_download(request: Request):
+    """Manual cache download."""
+    qp = request.query_params
+    content_id = qp.get('content_id')
+    season = qp.get('season')
+    episode = qp.get('episode')
+    
+    try:
+        result = await request.state.device.kp.get_single_content(content_id)
+        if not result:
+            return msx.message('Контент не найден')
+        
+        url = None
+        if season and episode:
+            # Serial episode
+            for s in result.seasons:
+                if s.n == int(season):
+                    for e in s.episodes:
+                        if e.n == int(episode):
+                            url, _ = e.pick_video(request.state.device.settings)
+                            break
+                    break
+        elif result.videos:
+            # Movie
+            url, _ = result.videos[0].pick_video(request.state.device.settings)
+        
+        if url:
+            cache.register_cache_entry(
+                int(content_id), url, 'manual',
+                int(season) if season else None,
+                int(episode) if episode else None
+            )
+            return msx.message('Добавлено в очередь загрузки')
+        else:
+            return msx.message('Видео недоступно')
+    except Exception as ex:
+        print(f'[cache/download] error: {ex}')
+        return msx.message('Ошибка кэширования')
 
 
 @app.post(ENDPOINT + '/toggle_subscription')
@@ -1000,8 +1078,15 @@ async def proxy_req(request: Request):
     try:
         proxy.check_url(url)
         real_ip = extract_real_ip(request)
-        code, content_type, contents = await proxy.get(url, real_ip=real_ip)
-    except:
+        
+        # Try cache first (for .ts segments)
+        if url.endswith('.ts'):
+            code, content_type, contents = await cache.get_cached_or_stream(url, real_ip=real_ip)
+        else:
+            # .m3u8 playlists: always fetch fresh (they're small and change)
+            code, content_type, contents = await proxy.get(url, real_ip=real_ip)
+    except Exception as e:
+        print(f'[proxy] error: {e}')
         return Response(status_code=403)
     return Response(contents, code, media_type=content_type)
 
