@@ -45,5 +45,21 @@ class Episode(Playable):
         }
         return msx.format_action('/msx/play', params=params, module='execute')
 
+    def msx_properties(self, device_settings: 'DeviceSettings' = None):
+        props = super().msx_properties(device_settings=device_settings)
+        # Replaces the default player:auto:next, which repeats a single-item launch.
+        props['trigger:complete'] = msx.format_action('/msx/next_episode', params={
+            'content_id': self.content_id, 'season': self.season, 'episode': self.n
+        }, module='execute')
+        return props
+
+    def to_playlist_item(self, device_settings: 'DeviceSettings' = None):
+        return {
+            'title': self.player_title(),
+            'playerLabel': self.player_title(),
+            'action': self.msx_action(device_settings=device_settings),
+            'properties': self.msx_properties(device_settings=device_settings),
+        }
+
     def resume_key(self):
         return str(self.content_id) + ' ' + self.player_title()

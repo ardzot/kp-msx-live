@@ -575,6 +575,26 @@ async def episodes(request: Request):
     )
 
 
+@app.post(ENDPOINT + '/next_episode')
+async def next_episode(request: Request):
+    qp = request.query_params
+    result = await request.state.device.kp.get_single_content(qp.get('content_id'))
+    if result is None or not result.seasons:
+        return msx.empty_response()
+    following = result.next_episode(safe_int(qp.get('season')), safe_int(qp.get('episode')))
+    if following is None:
+        return msx.message('Это была последняя серия')
+    return {
+        'response': {
+            'status': 200,
+            'data': {
+                'action': 'playlist:data',
+                'data': {'type': 'list', 'items': [following.to_playlist_item(request.state.device.settings)]},
+            }
+        }
+    }
+
+
 @app.get(ENDPOINT + '/search_filters')
 async def search_filters(request: Request):
     """kino.watch-style search: choose a field filter, then type the query."""

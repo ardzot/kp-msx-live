@@ -50,6 +50,16 @@ class SerialSelectionTest(unittest.TestCase):
         self.assertIn('С2Э1', result[0]['label'])
         self.assertIn('/msx/seasons', result[1]['action'])
         self.assertIn('/msx/episodes', result[2]['action'])
+    def test_episode_completion_requests_next_episode_across_seasons(self):
+        content = serial([(1, [(1, True), (2, False)]), (2, [(1, False)])])
+        episode = content.seasons[0].episodes[1]
+        trigger = episode.msx_properties(DeviceSettings({}))['trigger:complete']
+        self.assertTrue(trigger.startswith('execute:'))
+        self.assertEqual(url_query(trigger)['season'], ['1'])
+        self.assertEqual(url_query(trigger)['episode'], ['2'])
+        following = content.next_episode(1, 2)
+        self.assertEqual((following.season, following.n), (2, 1))
+        self.assertIsNone(content.next_episode(2, 1))
 
 
 if __name__ == '__main__':
