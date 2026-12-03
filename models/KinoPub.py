@@ -198,6 +198,23 @@ class KinoPub:
             params['video'] = episode
         await self.api(f'/watching/toggle', params)
 
+    async def mark_watched(self, content_id, season=None, episode=None):
+        """Idempotent: /watching/toggle flips state, so only toggle when not yet watched."""
+        result = await self.api(f'/items/{content_id}')
+        item = (result or {}).get('item') or {}
+        if season is not None:
+            media = next((e for s in item.get('seasons') or [] if s.get('number') == season
+                          for e in s.get('episodes') or [] if e.get('number') == episode), None)
+        else:
+            videos = item.get('videos') or []
+            index = (episode or 1) - 1
+            media = videos[index] if 0 <= index < len(videos) else None
+        if media is None:
+            return False
+        if media.get('watched') != 1:
+            await self.toggle_watched(content_id, season, episode)
+        return True
+
     async def highlight(self, content_id, season=None, episode=None, time_pos=0):
         """Save playback position (creates/updates history) - kino.watch style."""
         params = {'id': content_id, 'time': time_pos}

@@ -64,6 +64,30 @@ def cache_set(key, value, ttl=None):
     _KINO_CACHE[key] = (time.time(), value, ttl)
 
 
+# Less than 10% left counts as watched.
+WATCHED_THRESHOLD = 0.9
+_WATCHED_MARKS = {}
+_WATCHED_LOCKS = {}
+
+
+async def mark_watched_once(device, cid, season=None, episode=None):
+    """Mark as watched exactly once per playback, even with concurrent or repeated reports."""
+    key = (device.id, str(cid), season, episode)
+    lock = _WATCHED_LOCKS.setdefault(key, asyncio.Lock())
+    async with lock:
+        if time.time() - _WATCHED_MARKS.get(key, 0) < 6 * 3600:
+            return
+        if len(_WATCHED_MARKS) > 500:
+            _WATCHED_MARKS.clear()
+            _WATCHED_LOCKS.clear()
+            _WATCHED_LOCKS[key] = lock
+        try:
+            if await device.kp.mark_watched(cid, season, episode):
+                _WATCHED_MARKS[key] = time.time()
+        except Exception as ex:
+            print('[watched] mark failed:', ex)
+
+
 def safe_int(value, default=1):
     """MSX may deliver literal {PAGE} on first content load - never crash on it."""
     try:
@@ -769,8 +793,8 @@ async def position(request: Request):
         dur = int(body.get('duration') or 0)
         season = int(body['season']) if body.get('season') is not None else None
         ep = int(body['ep']) if body.get('ep') is not None else None
-        if dur > 0 and pos >= dur * 0.92:
-            await d.kp.toggle_watched(cid, season, ep)
+        if dur > 0 and pos >= dur * WATCHED_THRESHOLD:
+            await mark_watched_once(d, cid, season, ep)
         else:
             await d.kp.highlight(cid, season, ep, pos)
     except Exception as ex:

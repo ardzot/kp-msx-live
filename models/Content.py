@@ -497,7 +497,8 @@ class Content:
     def next_episode(self, season_number, episode_number):
         episodes = sorted(((s.n, e.n, e) for s in (self.seasons or []) for e in s.episodes),
                           key=lambda item: (item[0], item[1]))
-        return next((e for s, n, e in episodes if (s, n) > (season_number, episode_number)), None)
+        return next((e for s, n, e in episodes
+                     if (s, n) > (season_number, episode_number) and not e.watched), None)
 
     def to_episodes_msx_panel(self, season_number, device_settings: 'DeviceSettings' = None) -> dict:
         for season in self.seasons:

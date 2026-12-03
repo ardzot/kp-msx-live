@@ -1,5 +1,10 @@
+import os
 import unittest
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
+
+os.environ.setdefault('SQLITE_URL', ':memory:')
+os.environ.setdefault('MSX_HOST', 'https://portal.test')
 
 from models.Content import Content
 from models.DeviceSettings import DeviceSettings
@@ -60,6 +65,62 @@ class SerialSelectionTest(unittest.TestCase):
         following = content.next_episode(1, 2)
         self.assertEqual((following.season, following.n), (2, 1))
         self.assertIsNone(content.next_episode(2, 1))
+
+    def test_autoplay_skips_watched_and_never_wraps(self):
+        content = serial([(1, [(1, False), (2, False), (3, True)]), (2, [(1, True), (2, False)])])
+        following = content.next_episode(1, 2)
+        self.assertEqual((following.season, following.n), (2, 2))
+        self.assertIsNone(content.next_episode(2, 2))
+        done = serial([(1, [(1, False), (2, True)])])
+        self.assertIsNone(done.next_episode(1, 1))
+
+
+class WatchedMarkingTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        import api
+        from models.KinoPub import KinoPub
+        self.api = api
+        api._WATCHED_MARKS.clear()
+        api._WATCHED_LOCKS.clear()
+        self.state = {1: -1}
+        self.toggles = 0
+
+        async def upstream(kp, path, params=None, method='GET'):
+            if path == '/watching/toggle':
+                self.toggles += 1
+                ep = params['video']
+                self.state[ep] = -1 if self.state[ep] == 1 else 1
+                return {'watched': int(self.state[ep] == 1)}
+            if path.startswith('/items/'):
+                return {'item': {'id': 77, 'type': 'serial', 'seasons': [{'number': 1, 'episodes': [
+                    {'number': n, 'watched': w} for n, w in self.state.items()]}]}}
+            return {}
+
+        self.patch = patch.object(KinoPub, 'api', upstream)
+        self.patch.start()
+
+        class FakeDevice:
+            id = 'watched-test'
+            kp = KinoPub('t', 'r')
+        self.device = FakeDevice()
+
+    async def asyncTearDown(self):
+        self.patch.stop()
+
+    async def test_repeated_reports_mark_once(self):
+        for _ in range(4):
+            await self.api.mark_watched_once(self.device, 77, 1, 1)
+        self.assertEqual(self.state[1], 1)
+        self.assertEqual(self.toggles, 1)
+
+    async def test_already_watched_is_not_flipped_back(self):
+        self.state[1] = 1
+        await self.api.mark_watched_once(self.device, 77, 1, 1)
+        self.assertEqual(self.state[1], 1)
+        self.assertEqual(self.toggles, 0)
+
+    def test_threshold_is_ninety_percent(self):
+        self.assertEqual(self.api.WATCHED_THRESHOLD, 0.9)
 
 
 if __name__ == '__main__':
